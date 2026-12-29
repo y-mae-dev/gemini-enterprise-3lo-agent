@@ -1,0 +1,7 @@
+{
+  "identity_type": "AGENT_IDENTITY",
+  "python_version": "3.13",
+  "min_instances": 0,
+  "max_instances": 1,
+  "resource_limits": { "cpu": "1", "memory": "2Gi" }
+}
