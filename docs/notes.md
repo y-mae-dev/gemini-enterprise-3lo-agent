@@ -7,12 +7,18 @@
 - `--allowed-scopes` は、要求できるスコープの上限です。空にすると、どのスコープでも要求できます。
 - Google の認可 URL に `access_type=offline` と `prompt=consent` がないと、リフレッシュトークンが発行されません。
 - Jira の認可 URL には `audience=api.atlassian.com` が必要です。
+- `--three-legged-oauth-enable-pkce` で PKCE を有効にすると、認可コードを横取りされてもトークンに交換できません。BigQuery と GitHub で有効にしています。Atlassian の 3LO の文書には PKCE の記載が見当たらないため、Jira では有効にしていません。
+- Google Cloud コンソールの Agent Registry からも作成できます。シークレットを画面で入力するので、gcloud のログに残りません。先にエージェントのデプロイが必要です（[公式の手順](https://docs.cloud.google.com/iam/docs/auth-with-3lo-v2)）。
 - 削除した auth provider の名前は、30 日ほど使えません。
 
 ## OAuth アプリ
 
 - Google の対象は、組織のプロジェクトなら「内部」を選びます。「外部」でテスト中のままだと、テストユーザーの登録が必要で、同意は 7 日で切れます。
 - GitHub の `read:user` で見えるのは、公開リポジトリだけです。非公開リポジトリも読むなら、`app/.env` の `GITHUB_SCOPE` を `repo` に変え、auth provider の上限にも追加します。`repo` には書き込みの権限も含まれます。
+- GitHub は、OAuth App より GitHub App を推奨しています。リポジトリごとに読み取りだけの権限を付けられるので、非公開リポジトリを読む場合に向いています（[公式の比較](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)）。auth manager とも組み合わせて使えます。
+  - コールバック URL に auth provider のリダイレクト URI を設定し、GitHub App の Client ID とシークレットを auth provider に登録します。認可 URL、トークン URL、`app/targets/github.py` は OAuth App と同じです。
+  - 権限はスコープではなく、GitHub App の設定で決まります。リポジトリの一覧だけなら、Repository permissions の Metadata を Read-only にします。
+  - GitHub App は、読ませるリポジトリを選んでインストールします。一覧に出るのは、選んだリポジトリと公開リポジトリです。選んでいない非公開リポジトリは出ません。
 - Atlassian のアプリは、共有を有効にするまで、作った本人しか許可できません。
 - Jira の課題の一覧は、更新の新しい順に 20 件までです。
 

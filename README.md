@@ -58,12 +58,14 @@ bq --project_id="$PROJECT" --location=US query --use_legacy_sql=false \
 gcloud agent-identity auth-providers create bigquery-3lo --project="$PROJECT" --location="$LOC" \
   --three-legged-oauth-authorization-url="https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent" \
   --three-legged-oauth-token-url="https://oauth2.googleapis.com/token" \
+  --three-legged-oauth-enable-pkce \
   --allowed-scopes="https://www.googleapis.com/auth/bigquery.readonly"
 
 # GitHub
 gcloud agent-identity auth-providers create github-3lo --project="$PROJECT" --location="$LOC" \
   --three-legged-oauth-authorization-url="https://github.com/login/oauth/authorize" \
   --three-legged-oauth-token-url="https://github.com/login/oauth/access_token" \
+  --three-legged-oauth-enable-pkce \
   --allowed-scopes="read:user"
 
 # Jira。audience は Atlassian 側で必須
