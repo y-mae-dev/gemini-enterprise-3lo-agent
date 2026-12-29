@@ -1,0 +1,15 @@
+# terraform.tfvars にコピーして埋める。シークレットはここに書かない
+project = "検証用プロジェクトのID"
+user_a  = "Aさんのメールアドレス"
+user_b  = "Bさんのメールアドレス"
+
+# 手順 2 のあとに埋める
+# client_ids = {
+#   bigquery = ""
+#   github   = ""
+#   jira     = ""
+# }
+
+# 手順 3 のあとに埋める
+# agent_principal = "principal://..."
+# local_tester    = "自分のメールアドレス"   # 手順 5 で試す間だけ

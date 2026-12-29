@@ -4,12 +4,14 @@
 
 ## auth provider
 
-- `--allowed-scopes` は、要求できるスコープの上限です。空にすると、どのスコープでも要求できます。
+- `allowed_scopes` は、要求できるスコープの上限です。空にすると、どのスコープでも要求できます。
 - Google の認可 URL に `access_type=offline` と `prompt=consent` がないと、リフレッシュトークンが発行されません。
 - Jira の認可 URL には `audience=api.atlassian.com` が必要です。
-- `--three-legged-oauth-enable-pkce` で PKCE を有効にすると、認可コードを横取りされてもトークンに交換できません。BigQuery と GitHub で有効にしています。Atlassian の 3LO の文書には PKCE の記載が見当たらないため、Jira では有効にしていません。
+- `enable_pkce` で PKCE を有効にすると、認可コードを横取りされてもトークンに交換できません。BigQuery と GitHub で有効にしています。Atlassian の 3LO の文書には PKCE の記載が見当たらないため、Jira では有効にしていません。
 - Google Cloud コンソールの Agent Registry からも作成できます。シークレットを画面で入力するので、gcloud のログに残りません。先にエージェントのデプロイが必要です（[公式の手順](https://docs.cloud.google.com/iam/docs/auth-with-3lo-v2)）。
-- 削除した auth provider の名前は、30 日ほど使えません。
+- 削除した auth provider の名前は、30 日ほど使えません。名前、リージョン、プロジェクトを変えると作り直しになるので、`plan` に `must be replaced` が出ていないか確認します。
+- auth provider の設定を変えると、シークレットも一緒に送り直されます。シークレットを渡し忘れると登録済みの値が消えるおそれがあるため、`client_ids` にある接続先のシークレットが無いときは、適用前にエラーで止めています。
+- state にシークレットは残りませんが、メールアドレスとクライアント ID は残ります。`*.tfstate` と `*.tfvars` は git の対象から外しています。
 
 ## OAuth アプリ
 

@@ -12,3 +12,8 @@ client_secret*.json
 app_tmp*/
 adk-python/
 gcp-auth-client/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
