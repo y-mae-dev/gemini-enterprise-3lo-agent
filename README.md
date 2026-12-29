@@ -4,7 +4,7 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 
 ![GE で質問すると、エージェントが auth manager から本人のトークンを受け取り、BigQuery・GitHub・Jira の API を本人の権限で呼ぶ構成図](docs/overview.drawio.png)
 
-検証用のサンプルで、本番での利用は想定していません。auth manager の機能は、ADK のドキュメントでは Preview とされています。
+検証用のサンプルで、本番での利用は想定していません。auth manager は GA ですが、ADK から使うための機能は、ADK のドキュメントで Preview とされています。
 
 | 場所 | 内容 |
 |---|---|
@@ -18,7 +18,7 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 - 課金が有効な検証用プロジェクトと、そのオーナー権限。Agent Runtime などの従量課金が発生します
 - auth provider を作る人に `roles/agentidentity.admin`
 - gcloud（`bq` を含む。動作を確認した版は 584.0.0）、uv、Python 3.13、git、curl、jq
-- GE のアプリ（手順 6 で使用。無料トライアルでも可）
+- GE のアプリと、使う人のライセンス（手順 6 で使用。無料トライアルでも可）。アプリの場所は global を前提にしています
 
 コマンドは bash の書き方です。zsh では、先に `setopt interactivecomments` を実行します。
 
@@ -87,9 +87,9 @@ done
 
 | 接続先 | 登録する場所 | 設定 |
 |---|---|---|
-| BigQuery | Google Cloud の「API とサービス」→「認証情報」→ OAuth クライアント ID | 種類は「ウェブ アプリケーション」 |
+| BigQuery | Google Cloud の「API とサービス」→「認証情報」→ OAuth クライアント ID | 先に同意画面を設定する。対象は「内部」。「外部」なら、使う人をテストユーザーに登録する。クライアントの種類は「ウェブ アプリケーション」 |
 | GitHub | Settings → Developer settings → OAuth Apps | ホームページは `http://localhost:8501`、「Expire user access tokens」はオン |
-| Jira | Atlassian Developer console → Create → OAuth 2.0 integration | 「Resource-level」を選び、Jira API に `read:jira-work` と `read:jira-user` を追加 |
+| Jira | Atlassian Developer console → Create → OAuth 2.0 integration | 「Resource-level」を選び、Jira API に `read:jira-work` と `read:jira-user` を追加。作成者以外も使うなら、Distribution で共有を有効にする |
 
 発行されたクライアント ID とシークレットを auth provider に登録します。gcloud は引数の値を `~/.config/gcloud/logs/` に平文で残すので、ログを止めてファイル経由で渡します。`--verbosity=debug` は付けないでください。
 
@@ -110,6 +110,7 @@ cp app/.env.example app/.env      # LAB_PROJECT などを埋める。最初は T
 uv sync
 
 # adk deploy は gcloud auth login ではなく ADC を使う。普段の ADC を上書きしないよう別の場所に作る
+# gcloud と同じアカウントでログインする（手順 4 で、このアカウントにロールを付与するため）
 CLOUDSDK_CONFIG=~/.config/gcloud-lab gcloud auth application-default login
 export GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud-lab/application_default_credentials.json
 export GOOGLE_CLOUD_QUOTA_PROJECT="$PROJECT"
@@ -151,6 +152,10 @@ done
 
 > [!WARNING]
 > `roles/agentidentity.user` があると、その auth provider に同意した全員のトークンを取得できます。自分への付与は、ローカルで試す間だけにしてください。
+>
+> Agent Runtime の API を直接呼び出せる人は、ほかのユーザーの ID を指定できます。GE の利用者には、Agent Runtime を呼び出す権限を付与しないでください。
+
+ロールの反映には数分かかることがあります。直後に 403 になったら、少し待ってから試します。
 
 ## 5. GE なしで試す
 
@@ -186,7 +191,7 @@ done
 
 ## 6. GE に登録する
 
-1. `app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイする
+1. `app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイする（手順 5 に戻るときは `http://localhost:8501/commit` に戻して再デプロイする）
 2. 次のコマンドで、エージェントの登録、共有、ロールの付与をする
 
 ```bash
@@ -200,22 +205,27 @@ APP_ID=上で出たID
 AGENTS="$BASE/engines/$APP_ID/assistants/default_assistant/agents"
 
 # 登録する。description は、GE がこのエージェントを呼ぶか判断する材料になる
-AGENT_ID=$(jq -n --arg e "projects/$PROJECT/locations/$LOC/reasoningEngines/$ENGINE_ID" '{
+RES=$(jq -n --arg e "projects/$PROJECT/locations/$LOC/reasoningEngines/$ENGINE_ID" '{
     displayName: "ge-3lo-lab",
     description: "使う人本人の同意と権限でデータを読み、誰として動いているかと中身を答えるエージェント",
     adkAgentDefinition: {provisionedReasoningEngine: {reasoningEngine: $e}}}' \
-  | ge -X POST "$AGENTS" -d @- | jq -r '.name | split("/") | last')
+  | ge -X POST "$AGENTS" -d @-)
+AGENT_ID=$(jq -r '.name // empty | split("/") | last' <<<"$RES")
 
-# 共有する。登録した直後の、共有先が空の状態で使う（今ある共有先は上書きされる）
-ge "$AGENTS/${AGENT_ID}:getIamPolicy" \
-  | jq --arg a "user:$USER_A" --arg b "user:$USER_B" \
-    '{policy: {etag, bindings: [{role: "roles/discoveryengine.agentUser", members: [$a, $b]}]}}' \
-  | ge -X POST "$AGENTS/${AGENT_ID}:setIamPolicy" -d @-
+if [ -z "$AGENT_ID" ]; then
+  echo "登録に失敗しました: $RES"
+else
+  # 共有する。登録した直後の、共有先が空の状態で使う（今ある共有先は上書きされる）
+  ge "$AGENTS/${AGENT_ID}:getIamPolicy" \
+    | jq --arg a "user:$USER_A" --arg b "user:$USER_B" \
+      '{policy: {etag, bindings: [{role: "roles/discoveryengine.agentUser", members: [$a, $b]}]}}' \
+    | ge -X POST "$AGENTS/${AGENT_ID}:setIamPolicy" -d @-
 
-for u in "$USER_A" "$USER_B"; do
-  gcloud projects add-iam-policy-binding "$PROJECT" --condition=None \
-    --role=roles/discoveryengine.user --member="user:$u"
-done
+  for u in "$USER_A" "$USER_B"; do
+    gcloud projects add-iam-policy-binding "$PROJECT" --condition=None \
+      --role=roles/discoveryengine.user --member="user:$u"
+  done
+fi
 ```
 
 コンソールから登録する場合は、[公式の手順](https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-adk-agent)に従い、「Authorizations」は空のまま進みます。
@@ -241,15 +251,17 @@ done
 
 ## クリーンアップ
 
+新しい端末では、手順 3 の環境変数と `USER_A`、`USER_B` を設定し、手順 4 の先頭のコマンドで `ID` を取り直します。Agent Runtime は最後に削除します。
+
 ```bash
-# USER_ID はエージェントを使ったときのユーザー ID。GE ではメールアドレス、手順 5 のクライアントでは入力値
+# USER_ID はエージェントを使ったときのユーザー ID。GE ではメールアドレス、手順 5 のクライアントでは入力値。使った ID の数だけ繰り返す
 for p in bigquery-3lo github-3lo jira-3lo; do
   gcloud agent-identity auth-providers revoke-authorization $p --user-id="$USER_ID" --project="$PROJECT" --location="$LOC"
 done
 
 for p in bigquery-3lo github-3lo jira-3lo; do
   gcloud agent-identity auth-providers delete $p --project="$PROJECT" --location="$LOC"
-done
+done   # 削除した名前は 30 日ほど再利用できない
 gcloud projects remove-iam-policy-binding "$PROJECT" --condition=None \
   --role=roles/serviceusage.serviceUsageConsumer --member="principal://$ID"
 ```

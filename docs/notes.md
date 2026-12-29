@@ -48,7 +48,7 @@ auth manager は、渡されたユーザー ID に対応するトークンを返
 | `agentidentity.user`（ほかは `bigquery.jobUser` のみ） | 取得できる |
 | `bigquery.jobUser` のみ | 403 |
 
-オーナーと `agentidentity.admin` は、自分に `agentidentity.user` を付与できます。ロールの付与と削除は、反映まで 1 分前後かかります。
+公式のロール一覧では、`roles/iamconnectors.user` にも同じ権限が含まれています（試していません）。オーナーや `agentidentity.admin` のように、auth provider の IAM ポリシーを変更できるロールを持つ人は、自分に `agentidentity.user` を付与できます。ロールの付与と削除は、反映まで 1 分前後かかりました。[公式の目安](https://docs.cloud.google.com/iam/docs/access-change-propagation)は通常 2 分、場合によっては 7 分以上です。
 
 次のコマンドで確認できます。検証用アカウントのユーザー ID だけに使ってください。トークンの値は表示しません。
 
