@@ -1,33 +1,26 @@
-# 本人の権限（3LO）で BigQuery・GitHub・Jira を読む
+# Gemini Enterprise から本人の権限で BigQuery・GitHub・Jira を読むエージェント
 
-Gemini Enterprise（GE）に登録するエージェントを、**ユーザー本人の同意と権限**で動かして検証するための手順です。
-同意とトークンの保管は Agent Identity の auth manager に任せます。構成と同意の流れの図は [docs/3lo-agent-architecture.drawio](docs/3lo-agent-architecture.drawio) にあります（draw.io で開く）。
+Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・GitHub・Jira の API を呼び出す ADK エージェントです。3-legged OAuth の同意とトークンの保管には、Agent Identity の auth manager を使います。
 
-検証用のサンプルです。本番でそのまま使うことは想定していません。ADK のドキュメントでは、auth manager の機能は Preview とされています（2026-12-29 時点）。
+![GE で質問すると、エージェントが auth manager から本人のトークンを受け取り、BigQuery・GitHub・Jira の API を本人の権限で呼ぶ構成図](docs/overview.drawio.png)
 
-- 2026-12-26 時点の公式文書をもとに書き、**2026-12-29 に、手順 1〜6 を BigQuery で、GitHub と Jira は GE から 1 人で通しました。**
-- 自動テストでは、auth manager・各 API・モデルをモックに差し替えて、次を確認しています（google-adk 2.17.1、`uv run pytest`）。
-  1. 同意が無い間は接続先の API を呼ばず、使った接続先の分だけ同意を求める
-  2. 同意した人のトークンだけが、その接続先に送られる
-  3. 別の人が使うと、その人の同意をあらためて求める。20 人が同時に使っても、同意の URL は入れ替わらない
-  4. 403 はそのまま伝わり、トークンは返事に出ない
+検証用のサンプルで、本番での利用は想定していません。auth manager の機能は、ADK のドキュメントでは Preview とされています。
 
-## 検証内容
-
-| 順番 | 接続先 | 聞くこと | 本人の権限なら |
-|---|---|---|---|
-| 1 | BigQuery | 「BigQuery では誰として動いている？エージェント自身とも比べて」 | 本人のメールアドレスが返る。エージェント自身は権限が無ければ 403、あれば別の ID が返る |
-| 2 | GitHub | 「GitHub では誰として動いている？リポジトリも一覧して」 | 自分のログイン名が返る |
-| 3 | Jira | 「Jira では誰として動いている？SCRUM の課題も一覧して」 | 自分の表示名と、自分に見える課題だけが返る |
-
-いちばん差が出るのは、**見える範囲の違う 2 人目**で同じことを聞いたときです。1 人で試す場合は、本人から BigQuery の権限を一時的に削除して、同じ質問が 403 になるかを見ます。
+| 場所 | 内容 |
+|---|---|
+| `app/agent.py` | エージェントの定義。ツールごとに auth provider とスコープを指定する |
+| `app/targets/` | BigQuery、GitHub、Jira を呼び出すツール |
+| `scripts/check_token_access.py` | 指定したユーザー ID のトークンを取得できるかを調べる |
+| `docs/notes.md` | 設定の補足、トークンを取得できるロール、未検証の項目 |
 
 ## 前提条件
 
-- 課金が有効な検証用プロジェクトと、そのオーナー。API の有効化、プロジェクトの IAM の変更、データセットの作成、デプロイまで行うためです。デプロイすると Agent Runtime などの従量課金が始まります
-- gcloud（`bq` を含む）、uv、Python 3.13、git、curl、jq。gcloud は `gcloud agent-identity auth-providers create --help` が出れば使える（584.0.0 で、手順 1・2 のオプションがあることを確認）
-- 自分に付与するロール: auth provider の作成と権限の付与に使う `roles/agentidentity.admin`。オーナーと `roles/agentidentity.editor` にも作成の権限は入っています。12/29 にオーナーだけで試すと 403 でしたが、API を有効にした約 8 秒後だったので、反映待ちだった可能性があります（未確認）
-- コマンドは bash の書き方です。zsh では、行の途中からの `#` のコメントを使えるように、先に `setopt interactivecomments` を実行します
+- 課金が有効な検証用プロジェクトと、そのオーナー権限。Agent Runtime などの従量課金が発生します
+- auth provider を作る人に `roles/agentidentity.admin`
+- gcloud（`bq` を含む。動作を確認した版は 584.0.0）、uv、Python 3.13、git、curl、jq
+- GE のアプリ（手順 6 で使用。無料トライアルでも可）
+
+コマンドは bash の書き方です。zsh では、先に `setopt interactivecomments` を実行します。
 
 ```bash
 export PROJECT=検証用プロジェクトのID
@@ -38,9 +31,9 @@ gcloud services enable agentidentity.googleapis.com agentregistry.googleapis.com
   cloudbuild.googleapis.com artifactregistry.googleapis.com discoveryengine.googleapis.com
 ```
 
-### 2 人で比べるデータを用意する
+### 比較用のデータ
 
-2 人で比べるのは BigQuery だけにします。A だけが読めるデータセットを作ります。B にもクエリを実行する権限は付与します。無いと「誰として動いている？」の時点で 403 になり、見える範囲を比べられません。
+A だけが読めるテーブルを作ります。B には、プロジェクトのオーナー・編集者・閲覧者や BigQuery の閲覧ロールを付与しません。
 
 ```bash
 export USER_A=Aさんのメールアドレス
@@ -58,19 +51,7 @@ bq --project_id="$PROJECT" --location=US query --use_legacy_sql=false \
   "GRANT \`roles/bigquery.dataViewer\` ON SCHEMA lab_a_only TO 'user:$USER_A'"
 ```
 
-B に、プロジェクト全体のオーナー・編集者・閲覧者や BigQuery の閲覧のロールが付いていないことも見ます。付いていると、B にも見えて差が出ません。
-
-| 聞くこと | A | B |
-|---|---|---|
-| 誰として動いている？ | A のメールアドレス | B のメールアドレス |
-| 見えるテーブルを一覧して | `lab_a_only` の `sample` | `lab_a_only` が出ない |
-| `lab_a_only` の `sample` を読んで | 1 行返る | 403 |
-
-12/29 は 1 行目と 3 行目を試し、表のとおりになりました。1 行目は BigQuery のジョブの記録でも、それぞれ本人の名義でした。3 行目はテーブルを直接読む API（`tabledata.list`）を使うので、ジョブの記録には出ません。
-
-## 1. auth provider を作る
-
-OAuth アプリの登録にリダイレクト URI が必要なので、先に auth provider を作成して URI を取得します。
+## 1. auth provider を作成する
 
 ```bash
 # BigQuery。access_type=offline と prompt=consent が無いとリフレッシュトークンが発行されない
@@ -98,27 +79,17 @@ for p in bigquery-3lo github-3lo jira-3lo; do
 done
 ```
 
-`--allowed-scopes` は、その auth provider で要求できるスコープの上限です。空だと、どのスコープでも要求できます。12/29 に、上の値を付けた状態で 3 つとも読めることを確かめました。上限の外のスコープが拒否されるかは試していません。
-
-Jira の URL にパラメータを付ける書き方は、Google の説明には例がありません。12/29 にこの形で同意が最後まで通りました。Atlassian の Developer console が出す認可 URL の見本にも、同じ 2 つのパラメータが付いています。
-
 ## 2. OAuth アプリを登録する
 
-どれもリダイレクト URI に、手順 1 で表示された URI をそのまま登録します。
+リダイレクト URI には、手順 1 で表示された URI を登録します。
 
 | 接続先 | 登録する場所 | 設定 |
 |---|---|---|
 | BigQuery | Google Cloud の「API とサービス」→「認証情報」→ OAuth クライアント ID | 種類は「ウェブ アプリケーション」 |
-| GitHub | Settings → Developer settings → OAuth Apps | ホームページは `http://localhost:8501`、Device Flow とワイルドカードはオフ、「Expire user access tokens」はオン（初期設定） |
-| Jira | Atlassian Developer console → Create → OAuth 2.0 integration | アクセスの範囲は「Resource-level」（同意のときに選んだサイトだけ）。Jira API に `read:jira-work` と `read:jira-user` を追加 |
+| GitHub | Settings → Developer settings → OAuth Apps | ホームページは `http://localhost:8501`、「Expire user access tokens」はオン |
+| Jira | Atlassian Developer console → Create → OAuth 2.0 integration | 「Resource-level」を選び、Jira API に `read:jira-work` と `read:jira-user` を追加 |
 
-- **BigQuery:** 組織のプロジェクトなら対象を「内部」にすると楽です。「外部」でテスト中のままだと、テストユーザーに自分を足す必要があり、同意は 7 日で切れます
-- **GitHub:** 最初は `read:user` だけで、見えるのは公開リポジトリまでです。非公開も見るなら `.env` の `GITHUB_SCOPE` を `repo` に変え、`auth-providers update github-3lo --add-allowed-scopes=repo` で上限も広げます。`repo` は書き込みも含む広い許可です。12/29 は GE から聞いて自分のログイン名が返り、一覧は公開リポジトリだけでした。BigQuery の同意が済んでいても GitHub の同意は別に求められ、1 回の同意でログイン名と一覧の両方が返りました
-- **トークンの有効期限:** BigQuery は最後に使ってから約 4 時間半、Jira は約 4 時間あけて使っても、同意し直さずに読めました（Google のアクセストークンの有効期限は通常 1 時間）。GitHub は有効期限（8 時間）が切れたあとのリフレッシュを未検証です
-- **Jira:** 作ったアプリは、共有を有効にするまで作った本人しか許可できません。12/29 は GE から聞いて Jira の自分の表示名が返り、課題も並びました。一覧は更新の新しい順に 20 件までです。22 件あるプロジェクトで試すと、古い 2 件は出ませんでした
-- **Jira のサイト:** 無料のサイトは、非アクティブな状態が続くと停止されます。先にブラウザで開き、課題が見えることを確かめます
-
-登録できたら、ID とシークレットを auth provider に入れます。gcloud は既定で、渡した引数を値ごと `~/.config/gcloud/logs/` に書きます。`--three-legged-oauth-client-secret` にそのまま渡すと、シークレットがログに平文で残ります。ログを止め、値はファイル経由で渡します。
+発行されたクライアント ID とシークレットを auth provider に登録します。gcloud は引数の値を `~/.config/gcloud/logs/` に平文で残すので、ログを止めてファイル経由で渡します。`--verbosity=debug` は付けないでください。
 
 ```bash
 P=bigquery-3lo      # github-3lo、jira-3lo でも繰り返す
@@ -129,8 +100,6 @@ gcloud agent-identity auth-providers update "$P" --project="$PROJECT" --location
   --flags-file=<(printf -- '--three-legged-oauth-client-id: "%s"\n--three-legged-oauth-client-secret: "%s"\n' "$CID" "$CSEC")
 unset CSEC
 ```
-
-ダミーの値で、bash と zsh のどちらでもログに残らず、値が引数として読まれることを確かめています（gcloud 584.0.0）。`--verbosity=debug` を付けると画面に出るので付けません。
 
 ## 3. デプロイする
 
@@ -148,7 +117,7 @@ uv run adk deploy agent_engine --project="$PROJECT" --region="$LOC" --display_na
 export ENGINE_ID=出力の reasoningEngines/ の後ろの数字
 ```
 
-ここから先は端末を 2 つ使います。新しい端末では、このリポジトリに移ってから次を実行し直します。忘れると、普段の ADC で動きます。
+2 つ目の端末を使うときは、次も実行します。設定しないと、普段の ADC で動きます。
 
 ```bash
 export PROJECT=検証用プロジェクトのID LOC=us-central1 ENGINE_ID=上の数字
@@ -156,15 +125,9 @@ export GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud-lab/application_default_c
 export GOOGLE_CLOUD_QUOTA_PROJECT="$PROJECT"
 ```
 
-`app/.agent_engine_config.json` の `identity_type` で、エージェント固有の ID を付けています。これが無いと共有のサービスアカウントで動き、手順 4 の付与先がありません。同じファイルで、待っている間は 0 台、最大 1 台にしています。Python の版（3.13）もここで指定し、依存は `app/requirements.txt` で `uv.lock` と同じ版に固定しています。12/29 に、この組み合わせでデプロイし、GE から 3 つの接続先を読めることを確かめました。指定しないと Python 3.11 で動きます。
+接続先を増やすときは `TARGETS` を変え、同じコマンドに `--agent_engine_id="$ENGINE_ID"` を足して再デプロイします。
 
-モデルは `MODEL` で変えられます。12/29 に作ったプロジェクトでは `gemini-3.6-flash` が 404 になり、`gemini-3.8-flash` は使えました。3.6 は 2026-11-19 から、新規のプロジェクトと非アクティブなプロジェクトでは利用できず、2027-01-28 に停止する予定です（[公式](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-6-flash)）。返事が空のときは Runtime のログで 404 を探します。
-
-接続先を増やすときは `TARGETS` を変え、同じコマンドに `--agent_engine_id="$ENGINE_ID"` を足して再デプロイします。ID が変わらないので、GE の登録もそのまま使えます。
-
-## 4. エージェントに auth provider を使わせる
-
-ID は手で組み立てず、実物から取ります。組織の無いプロジェクトでは形が変わるためです（`org-…` ではなく `proj-…`）。
+## 4. エージェントにロールを付与する
 
 ```bash
 ID=$(curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
@@ -184,9 +147,10 @@ for p in bigquery-3lo github-3lo jira-3lo; do
 done
 ```
 
-## 5. GE なしで試す
+> [!WARNING]
+> `roles/agentidentity.user` があると、その auth provider に同意した全員のトークンを取得できます。自分への付与は、ローカルで試す間だけにしてください。
 
-GE のライセンスが無くても、Google のサンプルクライアントで同意から結果まで確認できます。
+## 5. GE なしで試す
 
 ```bash
 # 2 つ目の端末で。手順 3 の環境変数を設定してから、リポジトリの外で動かす
@@ -202,40 +166,14 @@ GOOGLE_CLOUD_PROJECT="$PROJECT" GOOGLE_CLOUD_LOCATION="$LOC" AGENT_ID="$ENGINE_I
   .venv/bin/uvicorn main:app --host 127.0.0.1 --port 8501
 ```
 
-`http://localhost:8501` を開きます。`127.0.0.1` だとリダイレクト先が一致せず失敗します。同意した直後の返事は 1〜2 分かかることがあり、空のままなら同じ質問を送り直します。ポップアップが止められたら「Open login window manually.」から開きます。その場合は会話が自動で再開しないので、同意のあとに質問を送り直します。
+`http://localhost:8501` を開いて質問します。`127.0.0.1` ではリダイレクト先が一致しません。
 
-このクライアントは、入力したユーザー ID をそのままエージェントに渡します。他人の ID を入力すれば、その人の同意済みトークンでエージェントが動きます。12/29 に、A がログインしている画面で ID だけを B のものに変えると、同意画面も出ずに B のメールアドレスが返りました。ローカルでの検証だけに使い、公開しないでください。
+> [!WARNING]
+> このクライアントは、入力したユーザー ID を検証せずに使います。他人の ID を入力すると、その人のトークンで動きます。ローカルでの検証だけに使い、公開しないでください。
 
-2 人で比べるときは、次の順で進めます。
+2 人で比べるときは、Chrome のプロファイルを分け、質問の前にユーザー ID を別の値に変えます。初期値は全員 `default_user_id` です。
 
-1. A と B で Chrome のプロファイルを分ける（同意の情報が Cookie に入るため）
-2. 質問する前に、画面のユーザー ID を A と B で別の値に変える。**初期値は全員 `default_user_id`** で、同じままだと、B の質問に A のトークンが使われる。設定をリセットしても初期値に戻るので、質問の直前に見直す
-3. 同意画面では、それぞれ自分のアカウントを選ぶ
-
-ここで確かめられるのは、「ユーザー ID ごとにトークンが分かれ、BigQuery がそのトークンの持ち主の権限で答える」ところまでです。質問した人が本当にその ID の本人かは、このクライアントでは検証していません。そこは手順 6 で検証します。
-
-### 自分に付与した権限で、他の人のトークンを取得できるか検証する
-
-手順 4 で自分に付与した `roles/agentidentity.user` は、トークンを取得する権限です。取得する API はユーザー ID を引数で受け取るので、他の人のトークンも取得できる可能性があります。B が同意したあとに、A の認証情報で調べます。自分の検証用アカウントだけで試します。トークンの値は表示しません。クライアントを動かしていない 1 つ目の端末で実行します。
-
-```bash
-uv run python scripts/check_token_access.py \
-  "projects/$PROJECT/locations/$LOC/authProviders/bigquery-3lo" "Bさんのユーザー ID" \
-  https://www.googleapis.com/auth/bigquery.readonly
-```
-
-12/29 は、A の認証情報で B の分も `取得できた` になりました。同意の無い ID では、同意を求める応答が返りました。ロールの付与と削除を繰り返して、どのロールで取得できるかも切り分けました。
-
-| 取得する側のロール | 他の人のトークン |
-|---|---|
-| オーナー + `agentidentity.admin` + `agentidentity.user` | 取得できた |
-| オーナー + `agentidentity.admin` | 403 |
-| `agentidentity.user`（ほかは `bigquery.jobUser` だけ） | 取得できた |
-| `bigquery.jobUser` だけ | 403 |
-
-`agentidentity.user` をユーザーに付与するのは、その auth provider に同意した全員分のトークンを渡すのと同じです。オーナーと `agentidentity.admin` は、このロールを自分に付与し直せます。削除してもすぐには反映されません。2 回計測すると、削除してから 57〜67 秒後と 64〜84 秒後に 403 に変わり、それまでは取得できました。付与したときも、40 秒ほどは 403 のままでした。
-
-**手順 6 に進まない場合も、検証が終わったら自分のロールを削除します。**
+検証が終わったら、自分のロールを削除します。
 
 ```bash
 for p in bigquery-3lo github-3lo jira-3lo; do
@@ -244,15 +182,10 @@ for p in bigquery-3lo github-3lo jira-3lo; do
 done
 ```
 
-Agent Runtime を直接呼び出せる人も、ユーザー ID を自分で指定できます。サンプルクライアントも、Runtime を直接呼び出して ID を渡しています。GE のユーザーには、Runtime を直接呼び出す権限を付与しません。
-
 ## 6. GE に登録する
 
-1. `app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、同じ ID のまま再デプロイする
-2. GE のアプリにエージェントを登録し、ユーザーに共有する（下のコマンド）
-3. ユーザーに `roles/discoveryengine.user` を付与する。無いと GE の画面が 403 になる
-
-画面から登録する場合は、[公式の手順](https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-adk-agent)に従います。途中の「Authorizations」は**空のまま**進みます。ツールごとに auth manager が同意を取るためです。
+1. `app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイする
+2. 次のコマンドで、エージェントの登録、共有、ロールの付与をする
 
 ```bash
 N=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
@@ -283,34 +216,28 @@ for u in "$USER_A" "$USER_B"; do
 done
 ```
 
-12/29 は、同じ REST の呼び出しで登録・共有しました。上のコマンドは、そのとき使ったスクリプトを短く書き直したものです。そのあと 2 人が GE の Web アプリから同じことを聞いた結果です。
+コンソールから登録する場合は、[公式の手順](https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-adk-agent)に従い、「Authorizations」は空のまま進みます。
 
-| 見たこと | A | B |
+登録できたら、GE で次のように質問します。
+
+| 接続先 | 質問 | 返る内容 |
 |---|---|---|
-| エージェントに届いたユーザー ID（Runtime のセッションの `userId`） | A のメールアドレス | B のメールアドレス |
-| 誰として動いている？ | A のメールアドレス | B のメールアドレス |
-| `lab_a_only` の `sample` を読んで | 1 行返る | 403 |
-
-ユーザー ID は誰も入力していません。GE が、ログイン中の人のメールアドレスを渡しています。手順 5 のクライアントで済ませた同意は ID が違うので使われず、2 人とも同意し直しました。同意が済むと、質問を送り直さなくても返事が出ます。
-
-`CONTINUE_URI` を GE 用に変えると、手順 5 のクライアントでは新しい同意を完了できなくなるはずです。
-
-GE のアプリが要ります。12/29 は無料トライアル（50 席・約 1 か月）を使いました。トライアルは Gemini Enterprise の「アプリ」の画面から開始でき、「プランとお支払い」には有料プランしか出ません。開始するとアプリも 1 つ作成されます。終了後に課金されるかは、公式文書で見つけられませんでした。
+| BigQuery | `lab_a_only` の `sample` を読んで | A は 1 行、B は 403 |
+| GitHub | GitHub では誰として動いている？リポジトリも一覧して | 同意したアカウントのログイン名と公開リポジトリ |
+| Jira | Jira では誰として動いている？課題も一覧して | 同意したアカウントの表示名と課題 |
 
 ## トラブルシューティング
 
 | 症状 | 確認・対処 |
 |---|---|
-| `authProviders.retrieveCredentials` の 403 | 手順 4 の付与。エージェントと、ローカルで試すなら自分の両方 |
-| GE でツールは呼ばれるのに返事が出ない | Runtime のログで `credentials:retrieve` の 500 を探す。12/29 に、時間をあけた最初の質問で BigQuery のトークンの取得が 1 回だけ 500 になり、返事が出ないまま止まった。約 2 分後に送り直すと通った。原因は分かっていない |
-| 同意画面で redirect_uri のエラー | OAuth アプリのリダイレクト URI が手順 1 の URI と一致しているか |
-| 同意したのにまた求められる | Google は `access_type=offline`、Jira は `offline_access` があるか |
-| BigQuery が 403 | 本人の権限が無い。**本人の権限どおりに拒否されている** |
-| Atlassian の同意画面で「Access denied」「requires access to a Jira site」と出る | Jira のサイトをブラウザで開く。「Product has been deactivated」なら Reactivate を押す。12/29 はこれが原因で、手続きのあと数分で開けるようになった。そのあと GE で質問を送り直す |
+| `authProviders.retrieveCredentials` の 403 | 手順 4 のロールの付与 |
+| BigQuery の 403 | 質問した人の BigQuery の権限 |
+| redirect_uri のエラー | OAuth アプリのリダイレクト URI が、手順 1 の URI と一致しているか |
+| 同意を繰り返し求められる | 認可 URL の `access_type=offline`（Google）、スコープの `offline_access`（Jira） |
+| 回答が空、または返らない | Runtime のログ。モデルの 404 なら `MODEL` を変更、`credentials:retrieve` の 500 なら数分後に再送 |
+| Atlassian で「Access denied」 | Jira のサイトが停止していないか。停止中なら再有効化する |
 
 ## クリーンアップ
-
-先に、ユーザーの同意を取り消し、auth provider とエージェントの権限を削除します。`ID` は手順 4 のコマンドで再取得できます。エージェントを削除したあとは取得できません。
 
 ```bash
 # USER_ID はエージェントを使ったときのユーザー ID。GE ではメールアドレス、手順 5 のクライアントでは入力値
@@ -325,8 +252,6 @@ gcloud projects remove-iam-policy-binding "$PROJECT" --condition=None \
   --role=roles/serviceusage.serviceUsageConsumer --member="principal://$ID"
 ```
 
-比較用のデータと権限も削除します。
-
 ```bash
 bq --project_id="$PROJECT" rm -r --dataset lab_a_only   # 中のテーブルごと削除される。確認が出る
 for u in "$USER_A" "$USER_B"; do
@@ -337,42 +262,20 @@ for u in "$USER_A" "$USER_B"; do
 done
 ```
 
-デプロイ用の ADC を取り消します。残すと、このファイルを読める人が自分の権限で Google Cloud を操作できます。
+デプロイ用の ADC も取り消します。
 
 ```bash
 CLOUDSDK_CONFIG=~/.config/gcloud-lab gcloud auth application-default revoke
 unset GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_QUOTA_PROJECT
 ```
 
-残りはコンソールから削除します。
+残りは、GE のアプリと登録したエージェント、Agent Runtime、各サービスの OAuth アプリ、`~/ge-3lo-client` です。プロジェクトを削除しても、GitHub と Atlassian の OAuth アプリ、ローカルの ADC は残ります。
 
-- GE: 登録したエージェント、アプリ、トライアル
-- Agent Runtime: エージェント
-- Google・GitHub・Atlassian: OAuth アプリ。ユーザー側の「連携中のアプリ」の許可も取り消す
-- ローカル: `~/ge-3lo-client`
+## テスト
 
-検証用のプロジェクトごと削除すると、Google Cloud 側のリソースはまとめて削除されます。GitHub・Atlassian の OAuth アプリと、ローカルの ADC は残ります。
-
-同意を取り消しても、それまでに読んだ結果は会話の履歴に残るはずです。エージェントを削除するときに、会話の履歴（セッション）も削除されたかを確認します。
-
-削除した auth provider の名前は 30 日ほど使えません。
-
-## 未検証の項目
-
-- 定期実行のように本人がいない場面で、同意やトークンの更新がどう動くか
-- 新しい版の Gemini Enterprise でも同じ手順が使えるか。参照した GE の文書は「classic」と表示されています
-- Atlassian の MCP サーバーは、自分で登録した 3LO アプリをまだ受け付けていません（要望 ROVO-870、12/11 時点で未対応）。そのため Jira は REST API を直接呼んでいます
-
-## 参考資料
-
-- [3LO と auth manager](https://docs.cloud.google.com/iam/docs/auth-with-3lo-v2)
-- [auth-providers create のオプション](https://docs.cloud.google.com/sdk/gcloud/reference/agent-identity/auth-providers/create)
-- [ADK エージェントを GE に登録する](https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-adk-agent)
-- [GitHub で試す公式の演習](https://codelabs.developers.google.com/agent-identity-auth-manager?hl=en)
-- [BigQuery の jobs.query](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/query)、[SESSION_USER](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/security_functions)
-- [Google の OAuth の対象とテスト中の有効期限](https://support.google.com/cloud/answer/15549945)
-- [GitHub の OAuth スコープ](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
-- [Atlassian の 3LO](https://developer.atlassian.com/cloud/confluence/oauth-2-3lo-apps/)、[Jira の課題検索](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)、[ROVO-870](https://jira.atlassian.com/browse/ROVO-870)
+```bash
+uv run pytest
+```
 
 ## ライセンス
 

@@ -13,7 +13,7 @@ from ..settings import Settings
 
 SCOPES = ["https://www.googleapis.com/auth/bigquery.readonly"]
 API = "https://bigquery.googleapis.com/bigquery/v2"
-# エージェント固有の ID のトークンは証明書つきの経路でないと 401 になる（2026-10-31 に別のエージェントで実測）
+# エージェント固有の ID のトークンは証明書つきの経路でないと 401 になる
 MTLS_API = "https://bigquery.mtls.googleapis.com/bigquery/v2"
 CERT_DIR = "/var/run/secrets/workload-spiffe-credentials"
 CERT = (f"{CERT_DIR}/certificates.pem", f"{CERT_DIR}/private_key.pem")
