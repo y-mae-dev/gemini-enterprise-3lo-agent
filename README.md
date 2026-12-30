@@ -19,12 +19,23 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 - 課金が有効な検証用プロジェクトと、そのオーナー権限。Agent Runtime などの従量課金が発生します
 - auth provider を作る人に `roles/agentidentity.admin`
 - gcloud（動作を確認した版は 584.0.0）、Terraform 1.11 以上、uv、Python 3.13、git、curl、jq
-- GE のアプリと、使う人のライセンス（手順 6 で使用。無料トライアルでも可）。アプリの場所は global を前提にしています
+- GE のアプリと、利用者のライセンス（手順 6 で使用。無料トライアルでも可）。アプリの場所は global を前提にしています
 
-コマンドは bash の書き方です。zsh では、先に `setopt interactivecomments` を実行します。
+コマンドは bash の書き方です。zsh では、先に `setopt interactivecomments` を実行します。特に断りがなければ、リポジトリの直下で実行します。
 
 ```bash
-export PROJECT=検証用プロジェクトのID
+git clone https://github.com/y-mae-dev/gemini-enterprise-3lo-agent.git && cd gemini-enterprise-3lo-agent
+```
+
+検証用プロジェクトの ID を設定します。
+
+```bash
+export PROJECT=
+```
+
+ログインし、Terraform が使う API を有効にします。
+
+```bash
 export LOC=us-central1     # エージェントと auth provider は同じリージョンに置く。global は不可
 gcloud config set project "$PROJECT"
 
@@ -38,9 +49,15 @@ export GOOGLE_CLOUD_QUOTA_PROJECT="$PROJECT"
 gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com
 ```
 
+## 手順の流れ
+
+`terraform apply` は、手順 1 と手順 4 の 2 回実行します。OAuth アプリに登録するリダイレクト URI は 1 回目の `apply` のあとに、ロールの付与先になるエージェントの ID はデプロイのあとに決まるためです。
+
+動作は、BigQuery のテーブルを読めるアカウント A と、読めないアカウント B で比べます。
+
 ## 1. auth provider とテーブルを作成する
 
-`infra/terraform.tfvars` に、プロジェクト ID と、A・B のメールアドレスを書きます。A だけが読めるテーブルを作るので、B には、プロジェクトのオーナー・編集者・閲覧者や BigQuery の閲覧ロールを付与しません。
+`infra/terraform.tfvars` に、プロジェクト ID と、A と B のメールアドレスを書きます。B には、プロジェクトのオーナー・編集者・閲覧者や BigQuery の閲覧ロールを付与しません。
 
 ```bash
 cp infra/terraform.tfvars.example infra/terraform.tfvars
@@ -55,7 +72,7 @@ terraform -chdir=infra output redirect_urls   # 手順 2 で使うリダイレ�
 
 | 接続先 | 登録する場所 | 設定 |
 |---|---|---|
-| BigQuery | Google Cloud の「API とサービス」→「認証情報」→ OAuth クライアント ID | 先に同意画面を設定する。対象は「内部」。「外部」なら、使う人をテストユーザーに登録する。クライアントの種類は「ウェブ アプリケーション」 |
+| BigQuery | Google Cloud の「API とサービス」→「認証情報」→ OAuth クライアント ID | 先に同意画面を設定する。対象は「内部」。「外部」なら、利用者をテストユーザーに登録する。クライアントの種類は「ウェブ アプリケーション」 |
 | GitHub | Settings → Developer settings → OAuth Apps | ホームページは `http://localhost:8501`、「Expire user access tokens」はオン |
 | Jira | Atlassian Developer console → Create → OAuth 2.0 integration | 「Resource-level」を選び、Jira API に `read:jira-work` と `read:jira-user` を追加。作成者以外も使うなら、Distribution で共有を有効にする |
 
@@ -63,15 +80,26 @@ terraform -chdir=infra output redirect_urls   # 手順 2 で使うリダイレ�
 
 ## 3. デプロイする
 
-```bash
-cp app/.env.example app/.env      # LAB_PROJECT などを埋める。最初は TARGETS=bigquery のまま。Jira は JIRA_PROJECT を自分のキーに変える
-uv sync
-uv run adk deploy agent_engine --project="$PROJECT" --region="$LOC" --display_name=ge-3lo-lab app
+設定ファイルを作ります。
 
-export ENGINE_ID=出力の reasoningEngines/ の後ろの数字
+```bash
+cp app/.env.example app/.env
 ```
 
-接続先を増やすときは `TARGETS` を変え、同じコマンドに `--agent_engine_id="$ENGINE_ID"` を足して再デプロイします。
+`app/.env` の `LAB_PROJECT` にプロジェクト ID を書きます。`TARGETS` は、最初は `bigquery` のままにします。Jira を使うときは、`JIRA_PROJECT` を自分のプロジェクトのキーに変えます。
+
+```bash
+uv sync
+uv run adk deploy agent_engine --project="$PROJECT" --region="$LOC" --display_name=ge-3lo-lab app
+```
+
+出力の `reasoningEngines/` の後ろにある数字を設定します。
+
+```bash
+export ENGINE_ID=
+```
+
+接続先を増やすときは `TARGETS` を変え、`adk deploy` のコマンドに `--agent_engine_id="$ENGINE_ID"` を足して再デプロイします。
 
 エージェントの ID を表示し、`infra/terraform.tfvars` の `agent_principal` に書きます。手順 5 を試すなら、`local_tester` に自分のメールアドレスも書きます。
 
@@ -105,12 +133,15 @@ terraform -chdir=infra apply
 
 このロールの付与先は Terraform が管理します。コンソールなどで足した付与は `plan` に差分として表示され、`apply` で外れます。ロールの反映には数分かかることがあります。直後に 403 になったら、少し待ってから試します。
 
-## 5. GE なしで試す
+## 5. GE なしで試す（任意）
+
+ADK のリポジトリにあるサンプルのクライアントアプリをローカルで動かし、エージェントを呼び出します。別の端末を使うときは、前提条件の環境変数と `ENGINE_ID` を先に設定します。
 
 ```bash
-# リポジトリの外で動かす。別の端末を使うときは、前提条件の環境変数と ENGINE_ID を先に設定する
+# リポジトリの外で動かす。( ) で囲んであるので、終了すると元のディレクトリに戻る
 # このクライアントは自分の認証情報で動くので、試した版に固定する
-mkdir -p ~/ge-3lo-client && cd ~/ge-3lo-client
+(
+mkdir -p ~/ge-3lo-client && cd ~/ge-3lo-client || exit 1
 git clone --depth 1 --branch v2.17.1 --filter=blob:none --sparse https://github.com/google/adk-python.git
 git -C adk-python sparse-checkout set contributing/samples/integrations/gcp_auth/client
 # adk-python の中だと uv の版の指定で止まることがあるので、クライアントの部分だけ外にコピーする
@@ -119,12 +150,13 @@ uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements.txt "google-adk[agent-identity,mcp]==2.17.1"
 GOOGLE_CLOUD_PROJECT="$PROJECT" GOOGLE_CLOUD_LOCATION="$LOC" AGENT_ID="$ENGINE_ID" \
   .venv/bin/uvicorn main:app --host 127.0.0.1 --port 8501
+)
 ```
 
-`http://localhost:8501` を開いて質問します。`127.0.0.1` ではリダイレクト先が一致しません。
+`http://localhost:8501` を開いて質問します。`127.0.0.1` ではリダイレクト先が一致しません。終了するときは Ctrl+C を押します。
 
 > [!WARNING]
-> このクライアントは、入力したユーザー ID を検証せずに使います。他人の ID を入力すると、その人のトークンで動きます。ローカルでの検証だけに使い、公開しないでください。
+> このクライアントは、入力したユーザー ID を検証せずに使います。ほかのユーザーの ID を入力すると、そのユーザーのトークンで動きます。ローカルでの検証だけに使い、公開しないでください。
 
 2 人で比べるときは、Chrome のプロファイルを分け、質問の前にユーザー ID を別の値に変えます。初期値は全員 `default_user_id` です。
 
@@ -132,18 +164,30 @@ GOOGLE_CLOUD_PROJECT="$PROJECT" GOOGLE_CLOUD_LOCATION="$LOC" AGENT_ID="$ENGINE_I
 
 ## 6. GE に登録する
 
-1. `app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイする（手順 5 に戻るときは `http://localhost:8501/commit` に戻して再デプロイする）
-2. 次のコマンドで、エージェントの登録と共有をする
+`app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイします。手順 5 をもう一度試すときは、`http://localhost:8501/commit` に戻して再デプロイします。
+
+次に、GE のアプリの ID を調べます。
 
 ```bash
-export USER_A=Aさんのメールアドレス USER_B=Bさんのメールアドレス
 N=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
 BASE="https://discoveryengine.googleapis.com/v1alpha/projects/$N/locations/global/collections/default_collection"
 ge() { curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
   -H "X-Goog-User-Project: $PROJECT" -H "Content-Type: application/json" "$@"; }
 
-ge "$BASE/engines" | jq -r '.engines[].name | split("/") | last'     # アプリの ID を出す
-APP_ID=上で出たID
+ge "$BASE/engines" | jq -r '.engines[].name | split("/") | last'
+```
+
+表示された ID と、共有する A と B のメールアドレスを設定します。
+
+```bash
+APP_ID=
+USER_A=
+USER_B=
+```
+
+エージェントを登録し、A と B に共有します。
+
+```bash
 AGENTS="$BASE/engines/$APP_ID/assistants/default_assistant/agents"
 
 # 登録する。description は、GE がこのエージェントを呼ぶか判断する材料になる
@@ -209,7 +253,14 @@ CLOUDSDK_CONFIG=~/.config/gcloud-lab gcloud auth application-default revoke
 unset GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_QUOTA_PROJECT
 ```
 
-残りは、GE のアプリと登録したエージェント、Agent Runtime、各サービスの OAuth アプリ、`~/ge-3lo-client` です。プロジェクトを削除しても、GitHub と Atlassian の OAuth アプリ、ローカルの ADC は残ります。
+次のものは手動で削除します。
+
+- GE に登録したエージェントと、GE のアプリ
+- Agent Runtime にデプロイしたエージェント
+- Google、GitHub、Atlassian に登録した OAuth アプリ
+- `~/ge-3lo-client`
+
+プロジェクトを削除しても、GitHub と Atlassian の OAuth アプリ、ローカルの ADC は残ります。
 
 ## テスト
 
