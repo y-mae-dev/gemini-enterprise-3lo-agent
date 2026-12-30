@@ -153,7 +153,7 @@ GOOGLE_CLOUD_PROJECT="$PROJECT" GOOGLE_CLOUD_LOCATION="$LOC" AGENT_ID="$ENGINE_I
 )
 ```
 
-`http://localhost:8501` を開いて質問します。`127.0.0.1` ではリダイレクト先が一致しません。終了するときは Ctrl+C を押します。
+`http://localhost:8501` を開き、Project ID と Location を入力して「Load Remote Agents」を押します。「Select Engine」でエージェントを選び、「Save & Apply Settings」を押してから質問します。同意画面が開かないときは、「Open login window manually.」から開き、許可したあとに質問を送り直します。`127.0.0.1` ではリダイレクト先が一致しません。終了するときは Ctrl+C を押します。
 
 > [!WARNING]
 > このクライアントは、入力したユーザー ID を検証せずに使います。ほかのユーザーの ID を入力すると、そのユーザーのトークンで動きます。ローカルでの検証だけに使い、公開しないでください。
@@ -251,7 +251,7 @@ done
 Terraform で作ったものを削除します。
 
 ```bash
-terraform -chdir=infra destroy     # TF_VAR_client_secrets も必要
+terraform -chdir=infra destroy     # TF_VAR_client_secrets も必要。削除では使わないので、仮の値でもよい
 unset TF_VAR_client_secrets
 ```
 
