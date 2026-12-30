@@ -218,7 +218,6 @@ jq -n --arg e "projects/$PROJECT/locations/$LOC/reasoningEngines/$PARENT_ENGINE_
 | 401 `caller could not be verified` | 本人のトークンが届いているか、`ALLOWED_AUDIENCES` がトークンを発行したクライアントの ID と一致しているか確認する |
 | Cloud Run の 403 | 呼び出すアカウントやエージェントに `roles/run.invoker` が付与されているか確認する |
 | `Agent execution failed` | Cloud Run のログを確認する。`credentials:retrieve` の 500 なら、質問を送り直す |
-| GE で許可しても進まない | 新しいチャットで、もう一度質問する |
 
 ## 注意点
 
