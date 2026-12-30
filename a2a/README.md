@@ -8,6 +8,8 @@
 - 別の ADK エージェント（親エージェント。Agent Runtime で動かす）
 - 自前の Web アプリ（ローカルで動かす）
 
+![GE、親エージェント、自前の Web アプリから Cloud Run の A2A エージェントを呼び出し、auth manager から受け取った本人のトークンで BigQuery を読む構成図](../docs/a2a-overview.png)
+
 検証用のサンプルで、本番での利用は想定していません。Cloud Run の Agent Identity と、ADK から auth manager を使う機能は Preview です。
 
 | 場所 | 内容 |
