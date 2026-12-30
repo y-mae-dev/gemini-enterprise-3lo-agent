@@ -1,0 +1,5 @@
+*
+!app
+!a2a/server
+**/__pycache__
+**/.env*

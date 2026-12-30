@@ -1,0 +1,28 @@
+{
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "url": "https://example.invalid/a2a",
+  "name": "ge-3lo-a2a",
+  "capabilities": {
+    "streaming": false
+  },
+  "version": "1.0.0",
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "preferredTransport": "HTTP+JSON",
+  "skills": [
+    {
+      "tags": [
+        "bigquery"
+      ],
+      "description": "質問した人の権限で BigQuery のテーブルを読む",
+      "name": "BigQuery を読む",
+      "id": "read_bigquery"
+    }
+  ],
+  "supportsAuthenticatedExtendedCard": true,
+  "description": "使う人本人の同意と権限で BigQuery を読み、誰として動いているかと中身を答えるエージェント",
+  "protocolVersion": "0.3"
+}

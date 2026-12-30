@@ -12,6 +12,7 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 | `app/agent.py` | エージェントの定義。ツールごとに auth provider とスコープを指定する |
 | `app/targets/` | BigQuery、GitHub、Jira を呼び出すツール |
 | `scripts/check_token_access.py` | 指定したユーザー ID のトークンを取得できるかを調べる |
+| [`a2a/`](a2a/README.md) | このエージェントを A2A で公開し、GE、別のエージェント、Web アプリから呼び出すサンプル |
 | `docs/notes.md` | 設定の補足、トークンを取得できるロール、未検証の項目 |
 
 ## 前提条件
