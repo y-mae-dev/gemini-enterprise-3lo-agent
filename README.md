@@ -21,7 +21,7 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 - gcloud（動作を確認した版は 584.0.0）、Terraform 1.11 以上、uv、Python 3.13、git、curl、jq
 - GE のアプリと、利用者のライセンス（手順 6 で使用。無料トライアルでも可）。アプリの場所は global を前提にしています
 
-コマンドは bash の書き方です。zsh では、先に `setopt interactivecomments` を実行します。特に断りがなければ、リポジトリの直下で実行します。
+コマンドは bash の書き方です。zsh では、貼り付けたコマンドの `#` 以降がコメントとして扱われるように、先に `setopt interactivecomments` を実行します。特に断りがなければ、リポジトリの直下で実行します。
 
 ```bash
 git clone https://github.com/y-mae-dev/gemini-enterprise-3lo-agent.git && cd gemini-enterprise-3lo-agent
