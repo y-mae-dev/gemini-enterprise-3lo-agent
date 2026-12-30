@@ -1,6 +1,6 @@
 # Gemini Enterprise から本人の権限で BigQuery・GitHub・Jira を読むエージェント
 
-Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・GitHub・Jira の API を呼び出す ADK エージェントです。3-legged OAuth の同意とトークンの保管には、Agent Identity の auth manager を使います。
+Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・GitHub・Jira の API を呼び出す ADK エージェントです。3-legged OAuth（3LO）の同意とトークンの保管には、Agent Identity の auth manager を使います。auth manager には、接続先ごとに auth provider を作ります。auth provider は、OAuth の設定（クライアント ID、シークレット、URL、スコープ）を登録するリソースです。
 
 ![GE で質問すると、エージェントが auth manager から本人のトークンを受け取り、BigQuery・GitHub・Jira の API を本人の権限で呼ぶ構成図](docs/overview.drawio.png)
 
@@ -8,7 +8,7 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 
 | 場所 | 内容 |
 |---|---|
-| `infra/` | auth provider、IAM ロール、比較用のテーブルを作る Terraform |
+| `infra/` | auth provider、IAM ロール、A だけが読める動作確認用のテーブルを作る Terraform |
 | `app/agent.py` | エージェントの定義。ツールごとに auth provider とスコープを指定する |
 | `app/targets/` | BigQuery、GitHub、Jira を呼び出すツール |
 | `scripts/check_token_access.py` | 指定したユーザー ID のトークンを取得できるかを調べる |
@@ -16,8 +16,8 @@ Gemini Enterprise（GE）で質問した人の同意と権限で、BigQuery・Gi
 
 ## 前提条件
 
-- 課金が有効な検証用プロジェクトと、そのオーナー権限。Agent Runtime などの従量課金が発生します
-- auth provider を作る人に `roles/agentidentity.admin`
+- 課金が有効な検証用プロジェクト。Agent Runtime などの従量課金が発生します
+- コマンドを実行するアカウントに、プロジェクトのオーナーと `roles/agentidentity.admin`
 - gcloud（動作を確認した版は 584.0.0）、Terraform 1.11 以上、uv、Python 3.13、git、curl、jq
 - GE のアプリと、利用者のライセンス（手順 6 で使用。無料トライアルでも可）。アプリの場所は global を前提にしています
 
@@ -39,7 +39,7 @@ export PROJECT=
 export LOC=us-central1     # エージェントと auth provider は同じリージョンに置く。global は不可
 gcloud config set project "$PROJECT"
 
-# Terraform と adk deploy は gcloud auth login ではなく ADC を使う。普段の ADC を上書きしないよう別の場所に作る
+# Terraform と adk deploy は gcloud auth login ではなく Application Default Credentials（ADC）を使う。普段の ADC を上書きしないよう別の場所に作る
 # gcloud と同じアカウントでログインする
 CLOUDSDK_CONFIG=~/.config/gcloud-lab gcloud auth application-default login
 export GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud-lab/application_default_credentials.json
@@ -57,7 +57,7 @@ gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleap
 
 ## 1. auth provider とテーブルを作成する
 
-`infra/terraform.tfvars` に、プロジェクト ID と、A と B のメールアドレスを書きます。B には、プロジェクトのオーナー・編集者・閲覧者や BigQuery の閲覧ロールを付与しません。
+`infra/terraform.tfvars` に、プロジェクト ID と、A と B のメールアドレスを書きます。B には、プロジェクトのオーナー・編集者・閲覧者や BigQuery の閲覧ロールを付与しません。付与すると B もテーブルを読めるようになり、A との違いを確認できません。
 
 ```bash
 cp infra/terraform.tfvars.example infra/terraform.tfvars
@@ -76,7 +76,7 @@ terraform -chdir=infra output redirect_urls   # 手順 2 で使うリダイレ�
 | GitHub | Settings → Developer settings → OAuth Apps | ホームページは `http://localhost:8501`、「Expire user access tokens」はオン |
 | Jira | Atlassian Developer console → Create → OAuth 2.0 integration | 「Resource-level」を選び、Jira API に `read:jira-work` と `read:jira-user` を追加。作成者以外も使うなら、Distribution で共有を有効にする |
 
-発行されたクライアント ID は、`infra/terraform.tfvars` の `client_ids` に書きます。使わない接続先は書かなくてかまいません。シークレットは手順 4 で入力します。
+発行されたクライアント ID は、`infra/terraform.tfvars` の `client_ids` に、行頭の `#` を外して書きます。使わない接続先の行は `#` を付けたままにします。シークレットは手順 4 で入力します。
 
 ## 3. デプロイする
 
@@ -101,7 +101,7 @@ export ENGINE_ID=
 
 接続先を増やすときは `TARGETS` を変え、`adk deploy` のコマンドに `--agent_engine_id="$ENGINE_ID"` を足して再デプロイします。
 
-エージェントの ID を表示し、`infra/terraform.tfvars` の `agent_principal` に書きます。手順 5 を試すなら、`local_tester` に自分のメールアドレスも書きます。
+エージェントの ID を表示し、`infra/terraform.tfvars` の `agent_principal` に、行頭の `#` を外して書きます。手順 5 を試すなら、`local_tester` に自分のメールアドレスも書きます。
 
 ```bash
 curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
@@ -124,7 +124,7 @@ unset S_BQ S_GH S_JIRA
 terraform -chdir=infra apply
 ```
 
-`client_ids` を書いたあとは、`plan` と `apply` のたびに `TF_VAR_client_secrets` が必要です。シークレットを差し替えるときは、`terraform.tfvars` に `client_secret_version = 2` のように、前より大きい数を書きます。
+`client_ids` を書いたあとは、`plan` と `apply` のたびに `TF_VAR_client_secrets` が必要です。Terraform はシークレットの値を保存しないため、値を変えただけでは差し替わりません。差し替えるときは、`terraform.tfvars` に `client_secret_version = 2` のように、前より大きい数を書きます。
 
 > [!WARNING]
 > `roles/agentidentity.user` があると、その auth provider に同意した全員のトークンを取得できます。`local_tester` は、ローカルで試す間だけ設定してください。
@@ -158,13 +158,13 @@ GOOGLE_CLOUD_PROJECT="$PROJECT" GOOGLE_CLOUD_LOCATION="$LOC" AGENT_ID="$ENGINE_I
 > [!WARNING]
 > このクライアントは、入力したユーザー ID を検証せずに使います。ほかのユーザーの ID を入力すると、そのユーザーのトークンで動きます。ローカルでの検証だけに使い、公開しないでください。
 
-2 人で比べるときは、Chrome のプロファイルを分け、質問の前にユーザー ID を別の値に変えます。初期値は全員 `default_user_id` です。
+A と B で比べるときは、Chrome のプロファイルを分け、質問の前にユーザー ID を別の値に変えます。初期値はどちらも `default_user_id` で、同じ ID のままだと、先に同意したアカウントのトークンが使われます。
 
 検証が終わったら、`terraform.tfvars` の `local_tester` を消して、もう一度 `apply` します。
 
 ## 6. GE に登録する
 
-`app/.env` の `CONTINUE_URI` を `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイします。手順 5 をもう一度試すときは、`http://localhost:8501/commit` に戻して再デプロイします。
+`app/.env` の `CONTINUE_URI` は、同意のあとに戻る URL です。GE で使うために `https://vertexaisearch.cloud.google.com/validateUserId` に変え、再デプロイします。手順 5 をもう一度試すときは、`http://localhost:8501/commit` に戻して再デプロイします。
 
 次に、GE のアプリの ID を調べます。
 
@@ -209,7 +209,7 @@ else
 fi
 ```
 
-コンソールから登録する場合は、[公式の手順](https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-adk-agent)に従い、「Authorizations」は空のまま進みます。
+コンソールから登録する場合は、[公式の手順](https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-adk-agent)に従います。同意とトークンの保管は auth manager が行うので、「Authorizations」は空のまま進みます。
 
 登録できたら、GE で次のように質問します。
 
@@ -223,23 +223,34 @@ fi
 
 | 症状 | 確認・対処 |
 |---|---|
-| `authProviders.retrieveCredentials` の 403 | 手順 4 のロールの付与 |
-| BigQuery の 403 | 質問した人の BigQuery の権限 |
-| redirect_uri のエラー | OAuth アプリのリダイレクト URI が、手順 1 の URI と一致しているか |
-| 同意を繰り返し求められる | 認可 URL の `access_type=offline`（Google）、スコープの `offline_access`（Jira） |
-| 回答が空、または返らない | Runtime のログ。モデルの 404 なら `MODEL` を変更、`credentials:retrieve` の 500 なら数分後に再送 |
-| Atlassian で「Access denied」 | Jira のサイトが停止していないか。停止中なら再有効化する |
+| `authProviders.retrieveCredentials` の 403 | エージェントに、手順 4 の `agentidentity.user` が付与されているか確認する。手順 5 では、自分のアカウントにも必要 |
+| BigQuery の 403 | 質問した人に、テーブルを読む権限があるか確認する。B の 403 は想定どおり |
+| redirect_uri のエラー | OAuth アプリのリダイレクト URI が、手順 1 の URI と一致しているか確認する |
+| 同意を繰り返し求められる | `infra/main.tf` で、Google は認可 URL に `access_type=offline`、Jira はスコープに `offline_access` があるか確認する |
+| 回答が空、または返らない | Agent Runtime のログを確認する。モデルの 404 なら `app/.env` の `MODEL` を変えて再デプロイし、`credentials:retrieve` の 500 なら数分後に質問を送り直す |
+| Atlassian で「Access denied」 | Jira のサイトが停止していないか確認し、停止中なら再有効化する |
 
 ## クリーンアップ
 
-同意を取り消してから、Terraform で作ったものを削除します。`destroy` では、`lab_a_only` の中のテーブルも削除されます。有効にした API はそのまま残ります。
+先に同意を取り消し、そのあとで `terraform destroy` を実行します。`destroy` では、`lab_a_only` の中のテーブルも削除されます。有効にした API はそのまま残ります。
+
+同意したときのユーザー ID を設定します。GE ではメールアドレス、手順 5 のクライアントでは入力した値です。
 
 ```bash
-# USER_ID はエージェントを使ったときのユーザー ID。GE ではメールアドレス、手順 5 のクライアントでは入力値。使った ID の数だけ繰り返す
+export USER_ID=
+```
+
+3 つの接続先の同意を取り消します。ユーザー ID が複数あるときは、ID を変えて繰り返します。
+
+```bash
 for p in bigquery-3lo github-3lo jira-3lo; do
   gcloud agent-identity auth-providers revoke-authorization $p --user-id="$USER_ID" --project="$PROJECT" --location="$LOC"
 done
+```
 
+Terraform で作ったものを削除します。
+
+```bash
 terraform -chdir=infra destroy     # TF_VAR_client_secrets も必要
 unset TF_VAR_client_secrets
 ```
