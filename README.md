@@ -39,8 +39,8 @@ export PROJECT=
 export LOC=us-central1     # エージェントと auth provider は同じリージョンに置く。global は不可
 gcloud config set project "$PROJECT"
 
-# Terraform と adk deploy は gcloud auth login ではなく Application Default Credentials（ADC）を使う。普段の ADC を上書きしないよう別の場所に作る
-# gcloud と同じアカウントでログインする
+# Terraform と adk deploy は、gcloud auth login ではなく Application Default Credentials（ADC）の認証情報を使う
+# ~/.config/gcloud にある既存の ADC を上書きしないよう、保存先を変える。gcloud と同じアカウントでログインする
 CLOUDSDK_CONFIG=~/.config/gcloud-lab gcloud auth application-default login
 export GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud-lab/application_default_credentials.json
 export GOOGLE_CLOUD_QUOTA_PROJECT="$PROJECT"
