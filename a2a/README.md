@@ -146,7 +146,7 @@ create_authorization() {
       clientId: env.WEB_CLIENT_ID, clientSecret: env.WEB_CLIENT_SECRET,
       tokenUri: "https://oauth2.googleapis.com/token",
       authorizationUri: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent&response_type=code",
-      scopes: ["https://www.googleapis.com/auth/cloud-platform", "openid", "email"],
+      scopes: ["openid", "email"],
       pkceVerificationEnabled: true}}' \
     | ge -X POST "$API/authorizations?authorizationId=$1" -d @- | jq -r '.name // .error.message'
 }

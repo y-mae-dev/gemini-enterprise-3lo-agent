@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import a2a_client as a2a
 
 BASE_URL = "http://localhost:8600"
-SCOPES = "openid email https://www.googleapis.com/auth/cloud-platform"
+SCOPES = "openid email"  # 本人の確認に使うだけなので、データを読む権限は求めない
 FINALIZE = "https://agentidentitycredentials.googleapis.com/v1"
 COOKIE = "lab_session"
 SESSION_SECONDS = 3600  # アクセストークンの有効期間に合わせる
